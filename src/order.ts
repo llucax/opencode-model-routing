@@ -44,7 +44,7 @@ const ROUTE_COLUMNS: Record<string, { direction: Direction; read: (route: Route)
 export function parseOrder(columns: string[]): OrderInput[] {
   return columns.map((text) => {
     const [, name, direction] = /^([^:]*?)(?::(asc|desc))?$/.exec(text) ?? [];
-    if (name === undefined || !isName(name)) throw new UsageError(`invalid order column "${text}": use NAME, NAME:asc or NAME:desc`);
+    if (name === undefined || !isName(name)) throw new UsageError(`invalid --order-by column "${text}": use NAME, NAME:asc or NAME:desc`);
     return {
       name,
       ...(direction === undefined ? {} : { direction: direction as Direction }),

@@ -12,6 +12,7 @@ import { dataModels, parseData, readDataText, type Data } from "./data.ts";
 import { compile, ExprError, type ExprType } from "./expr.ts";
 import type { Located } from "./formulas.ts";
 import { formatConfig, formatText, jsonConfig, jsonReport } from "./format.ts";
+import { parseOrder } from "./order.ts";
 import { loadQuota } from "./quota.ts";
 import { buildRequest, NEEDS, splitList, UsageError } from "./request.ts";
 import { route } from "./route.ts";
@@ -44,6 +45,12 @@ Options:
                           the job's or formulas.value
   -w, --where EXPR        only routes this predicate holds for, instead of the
                           job's
+  -o, --order-by a,b      order by these columns first, before the limit; the
+                          usual ranking breaks the ties. Columns: provider,
+                          model, effort, value, score, cost, spare, data columns
+                          and formulas. value, score and spare go highest first,
+                          the rest lowest first; add :asc or :desc to choose, as
+                          in cost:desc. Repeat or use commas
   -J, --json              print one JSON object instead of text
   -c, --config FILE       configuration (default: $MODEL_ROUTING_CONFIG, else
                           \${XDG_CONFIG_HOME:-$HOME/.config}/opencode/model-routing/config.toml)
@@ -88,6 +95,7 @@ export interface Options {
   "every-route"?: boolean;
   value?: string;
   where?: string;
+  "order-by"?: string[];
   json?: boolean;
   data?: string;
   config?: string;
@@ -112,7 +120,7 @@ function parseLimit(text: string | undefined): number | undefined {
 }
 
 /** Options that only make sense when routing. */
-const ROUTING_ONLY = ["job", "score", "tags", "need", "not-model", "limit", "every-route", "value", "where", "json", "quota-json", "now"] as const;
+const ROUTING_ONLY = ["job", "score", "tags", "need", "not-model", "limit", "every-route", "value", "where", "order-by", "json", "quota-json", "now"] as const;
 
 /** `--value` or `--where`, compiled; a problem is a usage error naming the option and the column. */
 function option(name: "value" | "where", text: string | undefined, type: ExprType): Located | undefined {
@@ -208,7 +216,10 @@ async function runRoute(options: Options): Promise<number> {
   // Compiled before loading, so the data's columns they use are read too.
   const value = option("value", options.value, "number");
   const where = option("where", options.where, "truth");
-  const routing = loadRouting(locateConfig(options.config), options.data, [value, where].filter((entry) => entry !== undefined));
+  const orderBy = parseOrder(splitList(options["order-by"]));
+  const ordered = orderBy.flatMap(({ name, expr }): Located[] => (expr ? [{ key: `--order-by ${name}`, expr }] : []));
+  const extra = [value, where, ...ordered].filter((entry) => entry !== undefined);
+  const routing = loadRouting(locateConfig(options.config), options.data, extra);
   const request = buildRequest(
     {
       ...(options.job !== undefined ? { job: options.job } : {}),
@@ -220,6 +231,7 @@ async function runRoute(options: Options): Promise<number> {
       ...(options["every-route"] ? { everyRoute: true } : {}),
       ...(value ? { value: value.expr } : {}),
       ...(where ? { where: where.expr } : {}),
+      orderBy,
     },
     routing.config,
     options.job !== undefined || options.score !== undefined ? 1 : 0,
@@ -256,6 +268,7 @@ export async function main(argv: string[]): Promise<number> {
         "every-route": { type: "boolean", short: "a" },
         value: { type: "string", short: "V" },
         where: { type: "string", short: "w" },
+        "order-by": { type: "string", short: "o", multiple: true },
         json: { type: "boolean", short: "J" },
         data: { type: "string" },
         config: { type: "string", short: "c" },
