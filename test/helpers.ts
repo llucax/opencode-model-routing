@@ -20,11 +20,12 @@ export function routing(dataText = fixtureText, configText = fixtureConfigText, 
   return buildRouting(parseConfig(configText, "config.toml", fixtureConfig), dataText, "config.toml", "models.csv", extra);
 }
 
-/** The request's own value and where, as the CLI passes them to loading. */
+/** The request's own value, where and order columns, as the CLI passes them to loading. */
 function extraOf(input: RequestInput): Located[] {
   return [
     ...(input.value ? [{ key: "--value", expr: input.value }] : []),
     ...(input.where ? [{ key: "--where", expr: input.where }] : []),
+    ...(input.orderBy ?? []).flatMap(({ name, expr }) => (expr ? [{ key: `--order-by ${name}`, expr }] : [])),
   ];
 }
 

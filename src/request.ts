@@ -2,6 +2,7 @@
 
 import type { Config } from "./config.ts";
 import type { Expr } from "./expr.ts";
+import { resolveOrder, type OrderColumn, type OrderInput } from "./order.ts";
 
 /** A problem with the request or the environment: printed as one line, exit status 1. */
 export class UsageError extends Error {}
@@ -49,6 +50,8 @@ export interface Request {
   value: Expr;
   /** The filter routes must pass, if any: the job's. */
   where?: Expr;
+  /** The columns to order routes by before their rank, which breaks the ties; empty to rank only. */
+  orderBy: OrderColumn[];
 }
 
 /** A request as a frontend gets it; `undefined` means not given. */
@@ -66,6 +69,8 @@ export interface RequestInput {
   value?: Expr;
   /** Replaces the job's filter. */
   where?: Expr;
+  /** Orders the routes by these columns first; `undefined` or empty for the ranking alone. */
+  orderBy?: OrderInput[];
 }
 
 function unknownTagMessage(tag: string, config: Config): string {
@@ -127,5 +132,6 @@ export function buildRequest(input: RequestInput, config: Config, defaultLimit: 
     everyRoute: input.everyRoute ?? false,
     value,
     ...(where ? { where } : {}),
+    orderBy: resolveOrder(input.orderBy ?? [], config),
   };
 }

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { CatalogError } from "../src/catalog.ts";
 import { computeQuota, unknownQuota, type WindowState } from "../src/quota.ts";
 import { buildRequest, describeJobs, parseRange, splitList, UsageError } from "../src/request.ts";
+import { parseOrder } from "../src/order.ts";
 import { resolveNotModel, route, type Route, type RouteInputs } from "../src/route.ts";
 import { matchModels } from "../src/catalog.ts";
 import { compile } from "../src/expr.ts";
@@ -266,6 +267,61 @@ describe("value ranking", () => {
     expect(req({ job: "implement", value: value("-price") }, job).value.text).toBe("-price");
     expect(req({}, job).value.text).toBe("-cost");
     expect(routeFixture({ job: "implement" }, { routing: job }).routes[0]!.value).toBe(47);
+  });
+});
+
+describe("order by", () => {
+  const order = (...columns: string[]) => parseOrder(columns);
+  const directions = (...columns: string[]) => req({ orderBy: order(...columns) }).orderBy.map((c) => c.direction);
+
+  test("each column has a default direction, and :asc and :desc choose it", () => {
+    expect(directions("value", "score", "spare", "quality")).toEqual(["desc", "desc", "desc", "desc"]);
+    expect(directions("cost", "price", "provider", "model", "effort")).toEqual(["asc", "asc", "asc", "asc", "asc"]);
+    expect(directions("value:asc", "price:desc")).toEqual(["asc", "desc"]);
+    for (const bad of ["value:down", "value:", ":asc", "-value", "a b", "", "and"]) expect(() => order(bad)).toThrow(UsageError);
+  });
+  test("goes before provider standing and tags", () => {
+    const inputs = withWindows({ anthropic: [window(-50)], openai: [window(50)] });
+    expect(route(req({ tags: ["fast"] }), inputs).routes[0]!.provider).toBe("openai");
+    const routes = route(req({ tags: ["fast"], orderBy: order("score") }), inputs).routes;
+    expect(routes.map((r) => r.score)).toEqual([60, 60, 50, 50, 47, 47, 45, 40, 40, 40, 35, 35, 30]);
+  });
+  test("later columns break the ties of the earlier ones, and the ranking the rest", () => {
+    const inputs = withWindows({ openai: [window(-30)], "github-copilot": [window(-20)] });
+    const ordered = (...columns: string[]) => names(route(req({ score: "47-50", orderBy: order(...columns) }), inputs).routes);
+    const copilotFirst = ["github-copilot/zed-pro high", "openai/zed-pro high", "github-copilot/zed-pro xhigh", "openai/zed-pro xhigh"];
+    expect(ordered("value", "spare")).toEqual(copilotFirst);
+    expect(ordered("value", "spare:asc")).toEqual([
+      "openai/zed-pro high", "github-copilot/zed-pro high", "openai/zed-pro xhigh", "github-copilot/zed-pro xhigh",
+    ]);
+    expect(ordered("effort")).toEqual(copilotFirst);
+  });
+  test("efforts go from the lowest to the highest, not alphabetically", () => {
+    expect([...new Set(routeFixture({ orderBy: order("effort") }).routes.map((r) => r.effort))]).toEqual(["low", "medium", "high", "xhigh"]);
+  });
+  test("an unknown spare goes last in both directions", () => {
+    const inputs = withWindows({ anthropic: [window(50)], "github-copilot": [window(-20)] });
+    const providers = (column: string) => [...new Set(route(req({ orderBy: order(column) }), inputs).routes.map((r) => r.provider))];
+    expect(providers("spare")).toEqual(["anthropic", "github-copilot", "openai"]);
+    expect(providers("spare:asc")).toEqual(["github-copilot", "anthropic", "openai"]);
+  });
+  test("applies before each provider's best route and the limit are picked, and above the range", () => {
+    const best = routeFixture({ limit: 3, orderBy: order("score") });
+    expect(names(best.routes)).toEqual(["anthropic/acme-big high", "github-copilot/acme-big.1 high", "openai/zed-pro xhigh"]);
+    expect(names(routeFixture({ score: "33-33", limit: 1, orderBy: order("score") }).aboveRange)).toEqual(["anthropic/acme-big high"]);
+  });
+  test("data columns and formulas work too, and unknown names are errors", () => {
+    const config = editedConfig('value = "-cost"', 'value = "-cost"\nper_point = "price / quality"');
+    const orderBy = order("per_point:desc");
+    // Loading has to know the order's expressions, as it does for --value and --where.
+    const extra = orderBy.map(({ name, expr }) => ({ key: `--order-by ${name}`, expr: expr! }));
+    const routes = routeFixture({ orderBy }, { routing: routing(fixtureText, config, extra) }).routes;
+    const ratios = routes.map((r) => r.cost / r.score);
+    expect(ratios).toEqual([...ratios].sort((a, b) => b - a));
+    expect(() => routeFixture({ orderBy: order("pric") })).toThrow('--order-by pric: column 1: unknown name "pric", neither a data column nor a formula');
+  });
+  test("the routes don't carry the order's values", () => {
+    expect(Object.keys(routeFixture({ orderBy: order("spare") }).routes[0]!)).toEqual(Object.keys(routeFixture().routes[0]!));
   });
 });
 

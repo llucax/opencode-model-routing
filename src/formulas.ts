@@ -161,12 +161,13 @@ function isBareColumn(expr: Expr, config: Config): boolean {
 
 /**
  * The columns a request shows: `columns.include` and those the request's
- * score, cost, value and where use, in the data's order; plus the score and
- * the cost of their own when their formula isn't a bare column.
+ * score, cost, value, where and order use, in the data's order; plus the
+ * score and the cost of their own when their formula isn't a bare column.
  */
 export function shownColumns(request: Request, config: Config, data: Data): Shown {
   const wanted = new Set(config.columns.include);
-  for (const expr of [config.formulas.score!, config.formulas.cost!, request.value, ...(request.where ? [request.where] : [])]) {
+  const ordered = request.orderBy.flatMap(({ expr }) => (expr ? [expr] : []));
+  for (const expr of [config.formulas.score!, config.formulas.cost!, request.value, ...(request.where ? [request.where] : []), ...ordered]) {
     for (const column of columnsOf(expr, config)) wanted.add(column);
   }
   return {

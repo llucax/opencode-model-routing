@@ -5,6 +5,7 @@ import { buildRequest } from "../src/request.ts";
 import { route } from "../src/route.ts";
 import { compile } from "../src/expr.ts";
 import { shownColumns } from "../src/formulas.ts";
+import { parseOrder } from "../src/order.ts";
 import { editedConfig, fixtureCatalog, fixtureConfig, fixtureData, fixtureText, routing as routingOf } from "./helpers.ts";
 
 const routing = fixtureData();
@@ -46,6 +47,7 @@ describe("display helpers", () => {
     const custom = { value: compile("quality", "number"), where: compile("price < 2", "truth") };
     expect(describeRequest(buildRequest({ score: "40+", ...custom }, routing.config, 0), routing.config)).toBe("score 40+, value quality, where price < 2");
     expect(describeRequest(buildRequest({ score: "40+" }, routing.config, 0), routing.config)).toBe("score 40+");
+    expect(describeRequest(buildRequest({ score: "40+", orderBy: parseOrder(["value", "cost"]) }, routing.config, 0), routing.config)).toBe("score 40+, order by value:desc,cost:asc");
   });
   test("quota shows provider plans and only configured providers", () => {
     const selected = structuredClone(routing.config);
@@ -71,6 +73,7 @@ describe("display helpers", () => {
     expect(shown({}, selected)).toEqual({ columns: ["quality", "price", "tokens"], score: false, cost: false });
     expect(shown({ value: compile("fast", "number") }, selected).columns).toEqual(["quality", "price", "speed", "tokens"]);
     expect(shown({ where: compile("speed > 1", "truth") }, selected).columns).toEqual(["quality", "price", "speed", "tokens"]);
+    expect(shown({ orderBy: parseOrder(["spare", "speed"]) }, selected).columns).toEqual(["quality", "price", "speed", "tokens"]);
     const derived = routingOf(fixtureText, editedConfig('score = "quality"', 'score = "quality * 10"'));
     expect(shown({}, derived)).toEqual({ columns: ["quality", "price"], score: true, cost: false });
     expect(formatRoutes(report({}, derived).result.routes, shown({}, derived))[0]).toMatch(/\bvalue\s+quality\s+price\s+score\s+spare\b/);
@@ -154,10 +157,12 @@ describe("route output", () => {
     const json = jsonReport(result, request, quota, routing, ["warning"]);
     expect(json).toMatchObject({ version: 3, snapshot: "2000-01-01", columns: { include: [] },
       formulas: { score: "quality", cost: "price", value: "-cost" }, shown: { columns: ["quality", "price"], score: false, cost: false },
-      request: { job: "implement", min: 40, max: 47, tags: ["code"], limit: 1, score: "quality", value: "-cost", where: null },
+      request: { job: "implement", min: 40, max: 47, tags: ["code"], limit: 1, score: "quality", value: "-cost", where: null, orderBy: [] },
       found: { routes: 6, aboveRange: 0, sameProvider: 0 }, warnings: ["warning"] });
     expect((json.routes as Record<string, unknown>[])[0]).toMatchObject({ spare: null, value: -1, shown: { quality: 45, price: 1 } });
     expect((json.quota as Record<string, unknown>[])[0]!.maxHeavy).toBe(2);
+    const ordered = report({ orderBy: parseOrder(["value", "price"]) });
+    expect(jsonReport(ordered.result, ordered.request, quota, routing, [])).toMatchObject({ request: { orderBy: ["value:desc", "price:asc"] } });
   });
   test("JSON preserves quota precision and null bounds, includes heavy flags", () => {
     const selected = structuredClone(quota);
