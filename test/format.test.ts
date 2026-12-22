@@ -43,6 +43,8 @@ describe("display helpers", () => {
   test("request description includes job, filters and fallbacks", () => {
     expect(describeRequest(buildRequest({ job: "implement", needs: ["vision"], notModels: ["acme-big"] }, routing.config, 0)))
       .toBe("job implement, score 40-47, tags code, need vision, not model acme-big");
+    expect(describeRequest(buildRequest({ models: ["zed"], notModels: ["lite"], providers: ["openai"], notProviders: ["github"] }, routing.config, 0)))
+      .toBe("model zed, not model lite, provider openai, not provider github");
     expect(describeRequest(buildRequest({}, routing.config, 0))).toBe("any request");
     const custom = { value: compile("quality", "number"), where: compile("price < 2", "truth") };
     expect(describeRequest(buildRequest({ score: "40+", ...custom }, routing.config, 0), routing.config)).toBe("score 40+, value quality, where price < 2");
