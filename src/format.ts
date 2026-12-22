@@ -4,6 +4,7 @@
 import { describeSource, type Config, type ConfigFile, type Provider, type Routing } from "./config.ts";
 import type { Expr } from "./expr.ts";
 import { shownColumns, type Shown } from "./formulas.ts";
+import { orderTexts } from "./order.ts";
 import type { ProviderQuota, Quota } from "./quota.ts";
 import type { Request } from "./request.ts";
 import type { Nearest, Removed, Route, RouteResult } from "./route.ts";
@@ -69,6 +70,7 @@ export function describeRequest(request: Request, config?: Config): string {
   if (request.where !== undefined) parts.push(`where ${request.where.text}`);
   if (request.needs.length > 0) parts.push(`need ${request.needs.join(",")}`);
   if (request.notModels.length > 0) parts.push(`not model ${request.notModels.join(",")}`);
+  if (request.orderBy.length > 0) parts.push(`order by ${orderTexts(request.orderBy).join(",")}`);
   return parts.length > 0 ? parts.join(", ") : "any request";
 }
 
@@ -317,6 +319,7 @@ export function jsonReport(
       score: config.formulas.score!.text,
       value: request.value.text,
       where: exprText(request.where),
+      orderBy: orderTexts(request.orderBy),
     },
     warnings,
     quota: Object.keys(config.providers).map((name) => {

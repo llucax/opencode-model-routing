@@ -95,6 +95,20 @@ describe("route CLI", () => {
     expect(run([...fixed, "--value", "1 / (price - 1)"]).stderr).toContain(": --value: column 3: \"/\" gives Infinity");
     expect(run(["check", "--config", fixtureConfig, "--where", "price < 1"]).stderr).toBe("model-route: --where does not apply to check; see --help\n");
   });
+  test("--order-by orders the routes before the limit, and reads and shows its columns", () => {
+    const data = fixtureText.split("\n").map((line, i) => (line === "" ? line : i === 0 ? `${line},speed` : `${line},${10 - i}`)).join("\n");
+    const file = join(writeFiles(tempDir(), { "config.toml": fixtureConfigText, "models.csv": data }), "config.toml");
+    const json = JSON.parse(run([...withConfig(file), "--json", "-n", "2", "-a", "-o", "speed:desc,provider:desc"]).stdout);
+    expect(json.request.orderBy).toEqual(["speed:desc", "provider:desc"]);
+    expect(json.routes.map((r: { provider: string; shown: object }) => [r.provider, r.shown])).toEqual([
+      ["github-copilot", { quality: 60, price: 5, speed: 9 }], ["anthropic", { quality: 60, price: 5, speed: 9 }],
+    ]);
+    const text = run([...fixed, "--job", "implement", "--limit", "0", "--order-by", "value", "--order-by", "spare"]);
+    expect(text.stdout).toContain("job implement, score 40-47, tags code, order by value:desc,spare:desc: 6 routes");
+    expect(text.stdout).toBe(run([...fixed, "-j", "implement", "-n0", "-o", "value,spare"]).stdout);
+    expect(run([...fixed, "-o", "pric"])).toMatchObject({ status: 1, stderr: 'model-route: --order-by pric: column 1: unknown name "pric", neither a data column nor a formula\n' });
+    expect(run([...fixed, "-o", "value:down"])).toMatchObject({ status: 1, stderr: 'model-route: invalid --order-by column "value:down": use NAME, NAME:asc or NAME:desc\n' });
+  });
   test("explicit tags replace job's even when empty", () => {
     const result = run([...fixed, "--job", "implement", "--tags", "", "--json"]);
     expect(JSON.parse(result.stdout).request.tags).toEqual([]);
@@ -337,7 +351,7 @@ describe("check CLI", () => {
   });
   test("check rejects every routing-only option and stray positionals", () => {
     for (const option of [["--score", "40+"], ["--json"], ["--tags", "code"], ["--now", "2000-01-01"],
-      ["--job", "implement"], ["--limit", "2"], ["--every-route"], ["--need", "vision"], ["--not-model", "ghost"],
+      ["--job", "implement"], ["--limit", "2"], ["--every-route"], ["--order-by", "value"], ["--need", "vision"], ["--not-model", "ghost"],
       ["--quota-json", quota]]) {
       const result = run(["check", "--config", fixtureConfig, ...option]);
       expect(result.status).toBe(1);
@@ -468,8 +482,26 @@ describe("CLI errors and wrapper", () => {
   test("help exits 0 with all commands, data-only validation and limit documented", () => {
     const help = run(["--help"]);
     expect(help.status).toBe(0);
-    for (const part of ["Usage: model-route", "--job NAME", "--limit N", "--score RANGE", "--config FILE", "MODEL_ROUTING_CONFIG",
+    for (const part of ["Usage: model-route", "-j, --job NAME", "-n, --limit N", "-s, --score RANGE", "-c, --config FILE", "MODEL_ROUTING_CONFIG",
       "model-route check --data FILE", "model-route config [--json]"]) expect(help.stdout).toContain(part);
+  });
+  test("short options do the same as the long ones", () => {
+    for (const [short, long] of [
+      [["-j", "implement", "-n", "0"], ["--job", "implement", "--limit", "0"]],
+      [["-s", "40-47", "-t", "code", "-n3", "-a"], ["--score", "40-47", "--tags", "code", "--limit", "3", "--every-route"]],
+      [["-N", "vision"], ["--need", "vision"]],
+      [["-X", "acme-big", "-X", "zed-pro"], ["--not-model", "acme-big,zed-pro"]],
+      [["-V", "quality", "-w", "price < 2"], ["--value", "quality", "--where", "price < 2"]],
+      [["-V-quality"], ["--value=-quality"]],
+      [["-Jn0"], ["--json", "--limit", "0"]],
+    ]) {
+      const result = run([...fixed, ...short!]);
+      expect(result.status).toBe(0);
+      expect(result).toEqual(run([...fixed, ...long!]));
+    }
+    expect(run(["config", "-c", fixtureConfig, "-J"])).toEqual(run(["config", "--config", fixtureConfig, "--json"]));
+    const dir = writeFiles(tempDir(), { "AGENTS.md": "--job implement" });
+    expect(run(["check", "-c", fixtureConfig, "--models-json", models, "-D", dir]).stdout).toBe("OK: 8 rows of 5 models and 1 configuration files checked\n");
   });
   test("wrapper finds bun from ~/.bun/bin with empty environment", () => {
     const home = tempDir();

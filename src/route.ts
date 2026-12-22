@@ -6,6 +6,7 @@ import { CatalogError, matchModels, offersEffort, type Catalog, type Match } fro
 import { heavyOf, type Exclusion, type Routing } from "./config.ts";
 import { dataModels, normalizeId, type Effort } from "./data.ts";
 import { numberAt, truthAt } from "./formulas.ts";
+import { compareOrder, orderKey, type OrderKey } from "./order.ts";
 import { spareFor, type Quota } from "./quota.ts";
 import type { Request } from "./request.ts";
 
@@ -47,6 +48,17 @@ export interface Route {
 /** A route that is out, and why. */
 export interface Nearest extends Route {
   why: string;
+}
+
+/** A route while filtering and ranking, with what the result doesn't carry. */
+interface Candidate extends Route {
+  offered: boolean;
+  vision: boolean;
+  /** The model's normalized ID. */
+  key: string;
+  passesWhere: boolean;
+  /** Its values in the columns of the request's order. */
+  order: OrderKey;
 }
 
 /** How many routes each filter removed. */
@@ -194,7 +206,7 @@ function notesFor(route: Route, aboveRange: boolean): string[] {
 }
 
 /** Why a route that passed the first filters is out of the result. */
-function whyOut(route: Route & { passesWhere: boolean }, request: Request): string {
+function whyOut(route: Candidate, request: Request): string {
   const reasons: string[] = [];
   if (atHeavyLimit(route)) reasons.push(`${route.running} of ${route.maxHeavy} heavy running on ${route.provider}`);
   if (route.blocked) reasons.push("exhausted");
@@ -241,7 +253,7 @@ export function route(request: Request, inputs: RouteInputs): RouteResult {
     request.notModels.length > 0 ? new Set([...avoided].map((key) => models.get(key)!.vendor)) : undefined;
 
   // Candidates: every row at every configured provider that has its model.
-  const all: (Route & { offered: boolean; vision: boolean; key: string; passesWhere: boolean })[] = [];
+  const all: Candidate[] = [];
   for (const row of data.rows) {
     const key = normalizeId(row.model);
     const found = matches.byModel.get(key) ?? {};
@@ -259,7 +271,7 @@ export function route(request: Request, inputs: RouteInputs): RouteResult {
       const settings = config.providers[provider]!;
       const { spare, blocked } = spareFor(quota.providers[provider], row.model);
       const bounded = settings.boundedOnly.some((id) => normalizeId(id) === key) || truthAt(results, row, settings.bounded);
-      all.push({
+      const candidate: Candidate = {
         provider,
         modelId: match.id,
         model: row.model,
@@ -284,17 +296,20 @@ export function route(request: Request, inputs: RouteInputs): RouteResult {
         vision: match.model.vision,
         key,
         passesWhere,
-      });
+        order: [],
+      };
+      candidate.order = orderKey(request.orderBy, candidate, results, row);
+      all.push(candidate);
     }
   }
 
   let remaining = all;
-  const drop = (keep: (candidate: (typeof all)[number]) => boolean, counter: keyof Removed): void => {
+  const drop = (keep: (candidate: Candidate) => boolean, counter: keyof Removed): void => {
     const kept = remaining.filter(keep);
     removed[counter] += remaining.length - kept.length;
     remaining = kept;
   };
-  const isExcluded = (entry: Exclusion, candidate: (typeof all)[number]): boolean =>
+  const isExcluded = (entry: Exclusion, candidate: Candidate): boolean =>
     normalizeId(entry.model) === candidate.key && (entry.effort === undefined || entry.effort === candidate.effort);
   const hit = config.exclude.filter((entry) => remaining.some((candidate) => isExcluded(entry, candidate)));
   drop((c) => !config.exclude.some((entry) => isExcluded(entry, c)), "excluded");
@@ -306,8 +321,8 @@ export function route(request: Request, inputs: RouteInputs): RouteResult {
   drop((c) => !atHeavyLimit(c), "heavyLimit");
   drop((c) => !c.blocked, "exhausted");
   drop((c) => c.passesWhere, "where");
-  const inRange: Route[] = [];
-  const above: Route[] = [];
+  const inRange: Candidate[] = [];
+  const above: Candidate[] = [];
   for (const candidate of remaining) {
     const away = distance(candidate.score, request);
     if (away < 0) removed.belowRange++;
@@ -315,10 +330,14 @@ export function route(request: Request, inputs: RouteInputs): RouteResult {
     else inRange.push(candidate);
   }
 
-  const clean = (candidate: (typeof all)[number] | Route): Route => {
-    const { offered: _offered, vision: _vision, key: _key, passesWhere: _passesWhere, ...rest } = candidate as (typeof all)[number];
+  const clean = (candidate: Candidate): Route => {
+    const { offered: _offered, vision: _vision, key: _key, passesWhere: _passesWhere, order: _order, ...rest } = candidate;
     return rest;
   };
+  // The request's order first, then the ranking.
+  type Keyed = { candidate: Candidate; key: (number | string)[] };
+  const keyed = (candidate: Candidate): Keyed => ({ candidate, key: rankKey(candidate, routing, avoidedVendors) });
+  const compare = (a: Keyed, b: Keyed): number => compareOrder(request.orderBy, a.candidate.order, b.candidate.order) || compareKeys(a.key, b.key);
   // With a limit above 1, each provider's best route only: more routes of
   // the same provider are rarely worth choosing between.
   const bestPerProvider = request.limit > 1 && !request.everyRoute;
@@ -329,12 +348,11 @@ export function route(request: Request, inputs: RouteInputs): RouteResult {
     return { routes, sameProvider: ranked.length - routes.length };
   };
   const cut = <T>(routes: T[]): T[] => (request.limit > 0 ? routes.slice(0, request.limit) : routes);
-  const rank = (routes: Route[], aboveRange: boolean): Route[] =>
+  const rank = (routes: Candidate[], aboveRange: boolean): Route[] =>
     routes
-      .map((candidate) => ({ ...clean(candidate), notes: notesFor(candidate, aboveRange) }))
-      .map((candidate) => ({ candidate, key: rankKey(candidate, routing, avoidedVendors) }))
-      .sort((a, b) => compareKeys(a.key, b.key))
-      .map(({ candidate }) => candidate);
+      .map(keyed)
+      .sort(compare)
+      .map(({ candidate }) => ({ ...clean(candidate), notes: notesFor(candidate, aboveRange) }));
 
   const result = { removed, excluded: hit, warnings };
   if (inRange.length > 0) {
@@ -360,9 +378,8 @@ export function route(request: Request, inputs: RouteInputs): RouteResult {
   }
 
   const nearest = passed
-    .map((candidate) => ({ candidate, away: Math.abs(distance(candidate.score, request)) }))
-    .map(({ candidate, away }) => ({ candidate, away, key: rankKey(candidate, routing, avoidedVendors) }))
-    .sort((a, b) => a.away - b.away || compareKeys(a.key, b.key))
+    .map((candidate) => ({ ...keyed(candidate), away: Math.abs(distance(candidate.score, request)) }))
+    .sort((a, b) => a.away - b.away || compare(a, b))
     .slice(0, MAX_NEAREST)
     .map(({ candidate }) => ({
       ...clean(candidate),

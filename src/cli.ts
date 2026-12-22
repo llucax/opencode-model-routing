@@ -12,6 +12,7 @@ import { dataModels, parseData, readDataText, type Data } from "./data.ts";
 import { compile, ExprError, type ExprType } from "./expr.ts";
 import type { Located } from "./formulas.ts";
 import { formatConfig, formatText, jsonConfig, jsonReport } from "./format.ts";
+import { parseOrder } from "./order.ts";
 import { loadQuota } from "./quota.ts";
 import { buildRequest, NEEDS, splitList, UsageError } from "./request.ts";
 import { route } from "./route.ts";
@@ -27,31 +28,43 @@ the configuration points at, what each provider offers and the quota left at
 each provider.
 
 Options:
-  --job NAME          a job from the configuration: its score range and tags
-  --score RANGE       A-B for a score range, A+ for at least A; replaces the job's
-  --tags a,b          prefer models with these tags (soft: others rank lower);
-                      replaces the job's, even when empty
-  --need CAPABILITY   require a capability: ${NEEDS.join(", ")}; repeat or use commas
-  --not-model X       avoid a model, by its data ID or provider/ID, and prefer
-                      other vendors; repeat or use commas
-  --limit N           how many routes to print, 0 for all (default: 1 with --job
-                      or --score, else all); above 1, only each provider's best
-                      route, unless --every-route
-  --every-route       with --limit above 1, print every route of a provider, not
-                      only its best
-  --value EXPR        rank by this formula, or a formula's name, instead of the
-                      job's or formulas.value
-  --where EXPR        only routes this predicate holds for, instead of the job's
-  --json              print one JSON object instead of text
-  --config FILE       configuration (default: $MODEL_ROUTING_CONFIG, else
-                      \${XDG_CONFIG_HOME:-$HOME/.config}/opencode/model-routing/config.toml)
-  --data FILE         data file, instead of the configuration's
-  --models-json FILE  provider catalog (default: ~/.cache/opencode/models.json)
-  --quota-json FILE   saved \`opencode-quota show --json\` output
-                      (default: run the opencode-quota CLI)
-  --now ISO           the time to compute the quota spare at (default: now)
-  --config-dir DIR    check only: the OpenCode directory with the agents and skills
-  -h, --help          show this help
+  -j, --job NAME          a job from the configuration: its score range and tags
+  -s, --score RANGE       A-B for a score range, A+ for at least A; replaces the
+                          job's
+  -t, --tags a,b          prefer models with these tags (soft: others rank
+                          lower); replaces the job's, even when empty
+  -N, --need CAPABILITY   require a capability: ${NEEDS.join(", ")}; repeat or use commas
+  -X, --not-model X       avoid a model, by its data ID or provider/ID, and
+                          prefer other vendors; repeat or use commas
+  -n, --limit N           how many routes to print, 0 for all (default: 1 with
+                          --job or --score, else all); above 1, only each
+                          provider's best route, unless --every-route
+  -a, --every-route       with --limit above 1, print every route of a provider,
+                          not only its best
+  -V, --value EXPR        rank by this formula, or a formula's name, instead of
+                          the job's or formulas.value
+  -w, --where EXPR        only routes this predicate holds for, instead of the
+                          job's
+  -o, --order-by a,b      order by these columns first, before the limit; the
+                          usual ranking breaks the ties. Columns: provider,
+                          model, effort, value, score, cost, spare, data columns
+                          and formulas. value, score and spare go highest first,
+                          the rest lowest first; add :asc or :desc to choose, as
+                          in cost:desc. Repeat or use commas
+  -J, --json              print one JSON object instead of text
+  -c, --config FILE       configuration (default: $MODEL_ROUTING_CONFIG, else
+                          \${XDG_CONFIG_HOME:-$HOME/.config}/opencode/model-routing/config.toml)
+      --data FILE         data file, instead of the configuration's
+      --models-json FILE  provider catalog
+                          (default: ~/.cache/opencode/models.json)
+      --quota-json FILE   saved \`opencode-quota show --json\` output
+                          (default: run the opencode-quota CLI)
+      --now ISO           the time to compute the quota spare at (default: now)
+  -D, --config-dir DIR    check only: the OpenCode directory with the agents and
+                          skills
+  -h, --help              show this help
+
+A value starting with a dash must be attached: -V-cost or --value=-cost.
 
 The configuration is the first found of --config, $MODEL_ROUTING_CONFIG and
 \${XDG_CONFIG_HOME:-$HOME/.config}/opencode/model-routing/config.toml, with no
@@ -82,6 +95,7 @@ export interface Options {
   "every-route"?: boolean;
   value?: string;
   where?: string;
+  "order-by"?: string[];
   json?: boolean;
   data?: string;
   config?: string;
@@ -106,7 +120,7 @@ function parseLimit(text: string | undefined): number | undefined {
 }
 
 /** Options that only make sense when routing. */
-const ROUTING_ONLY = ["job", "score", "tags", "need", "not-model", "limit", "every-route", "value", "where", "json", "quota-json", "now"] as const;
+const ROUTING_ONLY = ["job", "score", "tags", "need", "not-model", "limit", "every-route", "value", "where", "order-by", "json", "quota-json", "now"] as const;
 
 /** `--value` or `--where`, compiled; a problem is a usage error naming the option and the column. */
 function option(name: "value" | "where", text: string | undefined, type: ExprType): Located | undefined {
@@ -202,7 +216,10 @@ async function runRoute(options: Options): Promise<number> {
   // Compiled before loading, so the data's columns they use are read too.
   const value = option("value", options.value, "number");
   const where = option("where", options.where, "truth");
-  const routing = loadRouting(locateConfig(options.config), options.data, [value, where].filter((entry) => entry !== undefined));
+  const orderBy = parseOrder(splitList(options["order-by"]));
+  const ordered = orderBy.flatMap(({ name, expr }): Located[] => (expr ? [{ key: `--order-by ${name}`, expr }] : []));
+  const extra = [value, where, ...ordered].filter((entry) => entry !== undefined);
+  const routing = loadRouting(locateConfig(options.config), options.data, extra);
   const request = buildRequest(
     {
       ...(options.job !== undefined ? { job: options.job } : {}),
@@ -214,6 +231,7 @@ async function runRoute(options: Options): Promise<number> {
       ...(options["every-route"] ? { everyRoute: true } : {}),
       ...(value ? { value: value.expr } : {}),
       ...(where ? { where: where.expr } : {}),
+      orderBy,
     },
     routing.config,
     options.job !== undefined || options.score !== undefined ? 1 : 0,
@@ -241,22 +259,23 @@ export async function main(argv: string[]): Promise<number> {
       args: argv,
       allowPositionals: true,
       options: {
-        job: { type: "string" },
-        score: { type: "string" },
-        tags: { type: "string", multiple: true },
-        need: { type: "string", multiple: true },
-        "not-model": { type: "string", multiple: true },
-        limit: { type: "string" },
-        "every-route": { type: "boolean" },
-        value: { type: "string" },
-        where: { type: "string" },
-        json: { type: "boolean" },
+        job: { type: "string", short: "j" },
+        score: { type: "string", short: "s" },
+        tags: { type: "string", short: "t", multiple: true },
+        need: { type: "string", short: "N", multiple: true },
+        "not-model": { type: "string", short: "X", multiple: true },
+        limit: { type: "string", short: "n" },
+        "every-route": { type: "boolean", short: "a" },
+        value: { type: "string", short: "V" },
+        where: { type: "string", short: "w" },
+        "order-by": { type: "string", short: "o", multiple: true },
+        json: { type: "boolean", short: "J" },
         data: { type: "string" },
-        config: { type: "string" },
+        config: { type: "string", short: "c" },
         "models-json": { type: "string" },
         "quota-json": { type: "string" },
         now: { type: "string" },
-        "config-dir": { type: "string" },
+        "config-dir": { type: "string", short: "D" },
         help: { type: "boolean", short: "h" },
       },
     });
