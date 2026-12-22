@@ -137,7 +137,7 @@ describe("route CLI", () => {
     const avoided = run([...fixed, "--not-model", "github-copilot/acme-big.1"]);
     expect(avoided.stdout).toContain("removed 4 same model");
     const warning = run([...fixed, "--not-model", "ghost"]);
-    expect(warning.stderr).toContain('not_model "ghost" matches no model in the data');
+    expect(warning.stderr).toContain('no model in the data matches "ghost"');
     const above = run([...fixed, "--score", "33-33"]);
     expect(above.stdout).toContain("none in range, 12 routes, showing 1 above range");
   });
@@ -243,7 +243,7 @@ describe("route CLI details", () => {
   });
   test("warnings appear both on stderr and in JSON", () => {
     const result = run([...fixed, "--not-model", "mystery-9", "--json"]);
-    const warning = 'not_model "mystery-9" matches no model in the data';
+    const warning = 'no model in the data matches "mystery-9", so it isn\'t avoided';
     expect(result.stderr).toBe(`warning: ${warning}\n`);
     expect(JSON.parse(result.stdout).warnings).toEqual([warning]);
   });

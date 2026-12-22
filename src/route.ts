@@ -2,10 +2,11 @@
 // provider catalog, the quota and optionally the running heavy sessions, the
 // ranked routes. Pure and deterministic: everything comes in as an argument.
 
-import { CatalogError, matchModels, offersEffort, type Catalog, type Match } from "./catalog.ts";
+import { CatalogError, matchModels, offersEffort, type Catalog } from "./catalog.ts";
 import { heavyOf, type Exclusion, type Routing } from "./config.ts";
 import { dataModels, normalizeId, type Effort } from "./data.ts";
 import { numberAt, truthAt } from "./formulas.ts";
+import { findModels } from "./match.ts";
 import { compareOrder, orderKey, type OrderKey } from "./order.ts";
 import { spareFor, type Quota } from "./quota.ts";
 import type { Request } from "./request.ts";
@@ -115,29 +116,6 @@ function distance(score: number, request: Request): number {
   return 0;
 }
 
-/**
- * The data models a `not_model` value refers to, by normalized ID: a data ID,
- * or an ID at a provider with or without its `provider/` prefix. A data ID
- * after any prefix counts too, even a provider that isn't configured: the
- * author of the work under review may have run anywhere, and avoiding its
- * model is the point.
- */
-export function resolveNotModel(value: string, models: Iterable<string>, matches: Map<string, Record<string, Match>>): string[] {
-  const slash = value.indexOf("/");
-  const prefix = slash === -1 ? undefined : value.slice(0, slash);
-  const rest = normalizeId(value.slice(slash + 1));
-  const whole = normalizeId(value);
-  const found: string[] = [];
-  for (const model of models) {
-    const key = normalizeId(model);
-    const atProviders = Object.entries(matches.get(key) ?? {}).some(
-      ([provider, match]) => (prefix === undefined || provider === prefix) && normalizeId(match.id) === rest,
-    );
-    if (key === whole || key === rest || atProviders) found.push(key);
-  }
-  return found;
-}
-
 function routeName(route: Route): string {
   return `${route.provider}/${route.modelId} ${route.effort}`;
 }
@@ -235,18 +213,15 @@ export function route(request: Request, inputs: RouteInputs): RouteResult {
   };
 
   const models = dataModels(data);
-  const matches = matchModels(
-    [...models.values()].map((entry) => entry.model),
-    config,
-    catalog,
-  );
+  const modelIds = [...models.values()].map((entry) => entry.model);
+  const matches = matchModels(modelIds, config, catalog);
   if (matches.ambiguous.length > 0) throw new CatalogError(matches.ambiguous.join("\n"));
   warnings.push(...matches.missingAliases);
 
   const avoided = new Set<string>();
   for (const value of request.notModels) {
-    const found = resolveNotModel(value, [...models.values()].map((entry) => entry.model), matches.byModel);
-    if (found.length === 0) warnings.push(`not_model "${value}" matches no model in the data`);
+    const found = findModels(value, modelIds, matches.byModel);
+    if (found.length === 0) warnings.push(`no model in the data matches "${value}", so it isn't avoided`);
     for (const key of found) avoided.add(key);
   }
   const avoidedVendors =

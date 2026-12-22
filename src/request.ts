@@ -40,7 +40,7 @@ export interface Request {
   tags: string[];
   /** Capabilities the model must have; only "vision" for now. */
   needs: string[];
-  /** Models to avoid: data IDs, or IDs at a provider with its `provider/` prefix. */
+  /** Models to avoid: IDs in the data or at a provider, or words of them, with or without a `provider/` prefix. */
   notModels: string[];
   /** How many routes to return, 0 for all. */
   limit: number;

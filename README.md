@@ -159,18 +159,27 @@ A data model is offered at each configured provider whose catalog has its ID, co
 
 A route is offered only when the provider has its effort: the model's OpenCode variants must include it. `none` needs no variant.
 
+### Matching IDs by words
+
+A model can be given by its full ID, in the data or at a provider, which refers to that model only. Anything else is taken as words, and refers to every model whose ID has all of them, in any order:
+
+- `opus` is every Opus, and `opus 5.6`, `opus5.6` and `5.6 opus` are all `claude-opus-5-6`. Case doesn't matter, and `.`, `-` and a space between digits are equal.
+- Numbers match whole and versions from their start: `gpt 6` is every GPT-6, `gpt 6.1` isn't `gpt-6-10`, and `opus 6` isn't `claude-opus-5-6`.
+
+There is no matching of misspelled words.
+
 ## The model_route tool
 
 The tool's description lists your jobs, so agents know them without loading anything else. Its parameters:
 
-| Parameter   | Meaning                                                                                        |
-| ----------- | ---------------------------------------------------------------------------------------------- |
-| `job`       | One of the configured jobs: its score range and tags.                                          |
-| `score`     | `A-B` or `A+`, replacing the job's range.                                                      |
-| `tags`      | Tags to prefer, replacing the job's, even when empty.                                          |
-| `need`      | Required capabilities; only `vision` for now.                                                  |
-| `not_model` | Models to avoid, as a data ID or `provider/ID`, for second opinions: other vendors rank first. |
-| `limit`     | How many routes to return, 0 for all; default 1. Above 1, only each provider's best route.     |
+| Parameter   | Meaning                                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `job`       | One of the configured jobs: its score range and tags.                                                                                 |
+| `score`     | `A-B` or `A+`, replacing the job's range.                                                                                             |
+| `tags`      | Tags to prefer, replacing the job's, even when empty.                                                                                 |
+| `need`      | Required capabilities; only `vision` for now.                                                                                         |
+| `not_model` | Models to avoid, as an ID, `provider/ID` or [words of the ID](#matching-ids-by-words), for second opinions: other vendors rank first. |
+| `limit`     | How many routes to return, 0 for all; default 1. Above 1, only each provider's best route.                                            |
 
 `job` or `score` is required. The output starts with the route, then the quota, then what the agent must keep in mind:
 
@@ -214,7 +223,7 @@ The output starts with one line of quota per configured provider, then a table o
 | `-s`, `--score RANGE`    | Score range, `A-B` or `A+` for at least A, replacing the job's. Routes below it are never offered; routes above it only when nothing is in range.                                                                                                                                                                                                                                                                          |
 | `-t`, `--tags a,b`       | Tags to prefer, replacing the job's, even when empty (`--tags ''`). An unknown tag is an error that lists the known ones.                                                                                                                                                                                                                                                                                                  |
 | `-N`, `--need vision`    | Require a capability; repeat or use commas.                                                                                                                                                                                                                                                                                                                                                                                |
-| `-X`, `--not-model X`    | Avoid a model, by data ID or `provider/ID`; other vendors rank first. Repeat or use commas. A value matching nothing is a warning.                                                                                                                                                                                                                                                                                         |
+| `-X`, `--not-model X`    | Avoid models, by ID, `provider/ID` or [words of the ID](#matching-ids-by-words); other vendors rank first. Repeat or use commas. A value matching nothing is a warning.                                                                                                                                                                                                                                                    |
 | `-n`, `--limit N`        | How many routes to print, 0 for all. Default: 1 with `--job` or `--score`, else all. Above 1, only each provider's best route, unless `--every-route`.                                                                                                                                                                                                                                                                     |
 | `-a`, `--every-route`    | With a `--limit` above 1, keep every route of a provider, not only its best.                                                                                                                                                                                                                                                                                                                                               |
 | `-V`, `--value EXPR`     | Rank by this formula, or a formula's name, instead of the job's `value` or `formulas.value`.                                                                                                                                                                                                                                                                                                                               |

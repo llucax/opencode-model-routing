@@ -3,8 +3,7 @@ import { CatalogError } from "../src/catalog.ts";
 import { computeQuota, unknownQuota, type WindowState } from "../src/quota.ts";
 import { buildRequest, describeJobs, parseRange, splitList, UsageError } from "../src/request.ts";
 import { parseOrder } from "../src/order.ts";
-import { resolveNotModel, route, type Route, type RouteInputs } from "../src/route.ts";
-import { matchModels } from "../src/catalog.ts";
+import { route, type Route, type RouteInputs } from "../src/route.ts";
 import { compile } from "../src/expr.ts";
 import { configOnly, editedConfig, fixtureCatalog, fixtureConfigText, fixtureData, fixtureText, routeFixture, routing, staleConfigText } from "./helpers.ts";
 
@@ -180,10 +179,8 @@ describe("filters and fallback", () => {
     expect(result.removed.sameModel).toBe(4);
     expect(result.routes.every((r) => r.model !== "Acme Big")).toBe(true);
     expect(result.routes.slice(0, 3).every((r) => r.vendor !== "acme")).toBe(true);
-    expect(routeFixture({ notModels: ["ghost"] }).warnings).toEqual(['not_model "ghost" matches no model in the data']);
-    const models = ["Acme Big"];
-    const matches = matchModels(models, fixtureData().config, fixtureCatalog);
-    expect(resolveNotModel("acme-big.1", models, matches.byModel)).toEqual(["acme big"]);
+    expect(routeFixture({ notModels: ["ghost"] }).warnings).toEqual(['no model in the data matches "ghost", so it isn\'t avoided']);
+    expect(routeFixture({ notModels: ["zed"] }).removed.sameModel).toBe(6);
   });
   test("all-model and effort exclusions apply before effort availability", () => {
     const selected = routing(fixtureText, `${editedConfig('bounded_only = ["Acme Big"]', 'bounded_only = ["Acme Big"]')}\n[[exclude]]\nmodel = "Acme Small"\nreason = "old"\n[[exclude]]\nmodel = "Zed Pro"\neffort = "high"\nreason = "slow"\n`);
