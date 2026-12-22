@@ -27,31 +27,37 @@ the configuration points at, what each provider offers and the quota left at
 each provider.
 
 Options:
-  --job NAME          a job from the configuration: its score range and tags
-  --score RANGE       A-B for a score range, A+ for at least A; replaces the job's
-  --tags a,b          prefer models with these tags (soft: others rank lower);
-                      replaces the job's, even when empty
-  --need CAPABILITY   require a capability: ${NEEDS.join(", ")}; repeat or use commas
-  --not-model X       avoid a model, by its data ID or provider/ID, and prefer
-                      other vendors; repeat or use commas
-  --limit N           how many routes to print, 0 for all (default: 1 with --job
-                      or --score, else all); above 1, only each provider's best
-                      route, unless --every-route
-  --every-route       with --limit above 1, print every route of a provider, not
-                      only its best
-  --value EXPR        rank by this formula, or a formula's name, instead of the
-                      job's or formulas.value
-  --where EXPR        only routes this predicate holds for, instead of the job's
-  --json              print one JSON object instead of text
-  --config FILE       configuration (default: $MODEL_ROUTING_CONFIG, else
-                      \${XDG_CONFIG_HOME:-$HOME/.config}/opencode/model-routing/config.toml)
-  --data FILE         data file, instead of the configuration's
-  --models-json FILE  provider catalog (default: ~/.cache/opencode/models.json)
-  --quota-json FILE   saved \`opencode-quota show --json\` output
-                      (default: run the opencode-quota CLI)
-  --now ISO           the time to compute the quota spare at (default: now)
-  --config-dir DIR    check only: the OpenCode directory with the agents and skills
-  -h, --help          show this help
+  -j, --job NAME          a job from the configuration: its score range and tags
+  -s, --score RANGE       A-B for a score range, A+ for at least A; replaces the
+                          job's
+  -t, --tags a,b          prefer models with these tags (soft: others rank
+                          lower); replaces the job's, even when empty
+  -N, --need CAPABILITY   require a capability: ${NEEDS.join(", ")}; repeat or use commas
+  -X, --not-model X       avoid a model, by its data ID or provider/ID, and
+                          prefer other vendors; repeat or use commas
+  -n, --limit N           how many routes to print, 0 for all (default: 1 with
+                          --job or --score, else all); above 1, only each
+                          provider's best route, unless --every-route
+  -a, --every-route       with --limit above 1, print every route of a provider,
+                          not only its best
+  -V, --value EXPR        rank by this formula, or a formula's name, instead of
+                          the job's or formulas.value
+  -w, --where EXPR        only routes this predicate holds for, instead of the
+                          job's
+  -J, --json              print one JSON object instead of text
+  -c, --config FILE       configuration (default: $MODEL_ROUTING_CONFIG, else
+                          \${XDG_CONFIG_HOME:-$HOME/.config}/opencode/model-routing/config.toml)
+      --data FILE         data file, instead of the configuration's
+      --models-json FILE  provider catalog
+                          (default: ~/.cache/opencode/models.json)
+      --quota-json FILE   saved \`opencode-quota show --json\` output
+                          (default: run the opencode-quota CLI)
+      --now ISO           the time to compute the quota spare at (default: now)
+  -D, --config-dir DIR    check only: the OpenCode directory with the agents and
+                          skills
+  -h, --help              show this help
+
+A value starting with a dash must be attached: -V-cost or --value=-cost.
 
 The configuration is the first found of --config, $MODEL_ROUTING_CONFIG and
 \${XDG_CONFIG_HOME:-$HOME/.config}/opencode/model-routing/config.toml, with no
@@ -241,22 +247,22 @@ export async function main(argv: string[]): Promise<number> {
       args: argv,
       allowPositionals: true,
       options: {
-        job: { type: "string" },
-        score: { type: "string" },
-        tags: { type: "string", multiple: true },
-        need: { type: "string", multiple: true },
-        "not-model": { type: "string", multiple: true },
-        limit: { type: "string" },
-        "every-route": { type: "boolean" },
-        value: { type: "string" },
-        where: { type: "string" },
-        json: { type: "boolean" },
+        job: { type: "string", short: "j" },
+        score: { type: "string", short: "s" },
+        tags: { type: "string", short: "t", multiple: true },
+        need: { type: "string", short: "N", multiple: true },
+        "not-model": { type: "string", short: "X", multiple: true },
+        limit: { type: "string", short: "n" },
+        "every-route": { type: "boolean", short: "a" },
+        value: { type: "string", short: "V" },
+        where: { type: "string", short: "w" },
+        json: { type: "boolean", short: "J" },
         data: { type: "string" },
-        config: { type: "string" },
+        config: { type: "string", short: "c" },
         "models-json": { type: "string" },
         "quota-json": { type: "string" },
         now: { type: "string" },
-        "config-dir": { type: "string" },
+        "config-dir": { type: "string", short: "D" },
         help: { type: "boolean", short: "h" },
       },
     });

@@ -468,8 +468,26 @@ describe("CLI errors and wrapper", () => {
   test("help exits 0 with all commands, data-only validation and limit documented", () => {
     const help = run(["--help"]);
     expect(help.status).toBe(0);
-    for (const part of ["Usage: model-route", "--job NAME", "--limit N", "--score RANGE", "--config FILE", "MODEL_ROUTING_CONFIG",
+    for (const part of ["Usage: model-route", "-j, --job NAME", "-n, --limit N", "-s, --score RANGE", "-c, --config FILE", "MODEL_ROUTING_CONFIG",
       "model-route check --data FILE", "model-route config [--json]"]) expect(help.stdout).toContain(part);
+  });
+  test("short options do the same as the long ones", () => {
+    for (const [short, long] of [
+      [["-j", "implement", "-n", "0"], ["--job", "implement", "--limit", "0"]],
+      [["-s", "40-47", "-t", "code", "-n3", "-a"], ["--score", "40-47", "--tags", "code", "--limit", "3", "--every-route"]],
+      [["-N", "vision"], ["--need", "vision"]],
+      [["-X", "acme-big", "-X", "zed-pro"], ["--not-model", "acme-big,zed-pro"]],
+      [["-V", "quality", "-w", "price < 2"], ["--value", "quality", "--where", "price < 2"]],
+      [["-V-quality"], ["--value=-quality"]],
+      [["-Jn0"], ["--json", "--limit", "0"]],
+    ]) {
+      const result = run([...fixed, ...short!]);
+      expect(result.status).toBe(0);
+      expect(result).toEqual(run([...fixed, ...long!]));
+    }
+    expect(run(["config", "-c", fixtureConfig, "-J"])).toEqual(run(["config", "--config", fixtureConfig, "--json"]));
+    const dir = writeFiles(tempDir(), { "AGENTS.md": "--job implement" });
+    expect(run(["check", "-c", fixtureConfig, "--models-json", models, "-D", dir]).stdout).toBe("OK: 8 rows of 5 models and 1 configuration files checked\n");
   });
   test("wrapper finds bun from ~/.bun/bin with empty environment", () => {
     const home = tempDir();
