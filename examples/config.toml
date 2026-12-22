@@ -98,7 +98,7 @@ heavy = "cost >= 1"
 plan = "Copilot Business seat"
 max_heavy = 1
 quota_name = "copilot"
-bounded_only = ["claude-fable-5-1", "claude-opus-5-5", "gpt-6-astra"]
+bounded_only = ["claude-fable-5-1", "claude-opus-5-6", "gpt-6-astra"]
 window_overrides = [{ name = "Copilot Premium Interactions", length = "monthly" }]
 
 # Tags describe what a model is good at. Requests prefer models with the tags
@@ -147,11 +147,11 @@ about = "the hardest design and review, complex multi-repo interactions and orch
 # provider's ID differs from the data's by more than case, `.` and `-`, or when
 # two IDs at one provider match the same data model.
 [[model]]
-id = "claude-opus-5-5"
+id = "claude-opus-5-6"
 tags = ["orch", "design", "review", "impl"]
 
 [[model]]
-id = "claude-sonnet-5-5"
+id = "claude-sonnet-5-6"
 tags = ["impl", "review"]
 
 [[model]]

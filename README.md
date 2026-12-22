@@ -142,7 +142,7 @@ The data is a CSV file ([RFC 4180](https://www.rfc-editor.org/rfc/rfc4180)) with
 
 ```csv
 model,vendor,effort,date,intelligence,cost_per_task,tokens_per_task,time_per_task
-claude-opus-5-5,anthropic,xhigh,2030-01-15,820,22.00,140000,1700
+claude-opus-5-6,anthropic,xhigh,2030-01-15,820,22.00,140000,1700
 gpt-6-luna,openai,medium,2030-01-15,610,0.30,40000,350
 ```
 
@@ -155,7 +155,7 @@ A problem is reported as `file:line: ...`: a malformed CSV, a duplicate header, 
 
 ### How models are matched to providers
 
-A data model is offered at each configured provider whose catalog has its ID, compared lowercase with `.` and `-` equal, so `claude-opus-5-5` in the data matches `github-copilot/claude-opus-5.5`. An `ids` entry in the model's `[[model]]` table is exact and wins, for a provider whose ID differs otherwise. Two IDs at one provider that match the same data model are an error asking for such an entry. `model-route check` lists the data models none of your providers offer, so a missing entry shows up instead of hiding a model.
+A data model is offered at each configured provider whose catalog has its ID, compared lowercase with `.` and `-` equal, so `claude-opus-5-6` in the data matches `github-copilot/claude-opus-5.6`. An `ids` entry in the model's `[[model]]` table is exact and wins, for a provider whose ID differs otherwise. Two IDs at one provider that match the same data model are an error asking for such an entry. `model-route check` lists the data models none of your providers offer, so a missing entry shows up instead of hiding a model.
 
 A route is offered only when the provider has its effort: the model's OpenCode variants must include it. `none` needs no variant.
 
@@ -175,7 +175,7 @@ The tool's description lists your jobs, so agents know them without loading anyt
 `job` or `score` is required. The output starts with the route, then the quota, then what the agent must keep in mind:
 
 ```text
-anthropic/claude-opus-5-5 xhigh (value 552.43, intelligence 820, cost_per_task 22, tokens_per_task 140000, time_per_task 1700): heavy, 1 of 2 running on anthropic; missing tags: review
+anthropic/claude-opus-5-6 xhigh (value 552.43, intelligence 820, cost_per_task 22, tokens_per_task 140000, time_per_task 1700): heavy, 1 of 2 running on anthropic; missing tags: review
 quota: anthropic spare +12, openai spare -30, github-copilot spare -5
 Long-running workers count as heavy too.
 ```
@@ -195,7 +195,7 @@ The tool knows two things the command doesn't, from the running OpenCode:
 model-route --job implement                  # the best route for a job
 model-route --score 600-720 --tags impl      # a range and tags instead
 model-route --job hard --limit 0             # every route for the job
-model-route --job hard --not-model anthropic/claude-opus-5-5
+model-route --job hard --not-model anthropic/claude-opus-5-6
 model-route --job hard --value "score - 40 * log2(cost)"   # try another value formula
 model-route --job hard --where "time_per_task < 600"      # only faster routes
 model-route --need vision --json             # only models that take images, as JSON
