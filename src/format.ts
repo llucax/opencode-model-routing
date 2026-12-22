@@ -12,6 +12,8 @@ import type { Nearest, Removed, Route, RouteResult } from "./route.ts";
 /** What removed each kind of route, in the order the filters run. */
 const REMOVED_LABELS: [keyof Removed, string][] = [
   ["noProvider", "no provider"],
+  ["provider", "provider filter"],
+  ["model", "model filter"],
   ["excluded", "excluded"],
   ["notOffered", "not offered"],
   ["needs", "needs"],
@@ -69,7 +71,10 @@ export function describeRequest(request: Request, config?: Config): string {
   if (config !== undefined && request.value !== config.formulas.value) parts.push(`value ${request.value.text}`);
   if (request.where !== undefined) parts.push(`where ${request.where.text}`);
   if (request.needs.length > 0) parts.push(`need ${request.needs.join(",")}`);
+  if (request.models.length > 0) parts.push(`model ${request.models.join(",")}`);
   if (request.notModels.length > 0) parts.push(`not model ${request.notModels.join(",")}`);
+  if (request.providers.length > 0) parts.push(`provider ${request.providers.join(",")}`);
+  if (request.notProviders.length > 0) parts.push(`not provider ${request.notProviders.join(",")}`);
   if (request.orderBy.length > 0) parts.push(`order by ${orderTexts(request.orderBy).join(",")}`);
   return parts.length > 0 ? parts.join(", ") : "any request";
 }
@@ -313,7 +318,10 @@ export function jsonReport(
       max: request.max ?? null,
       tags: request.tags,
       needs: request.needs,
+      models: request.models,
       notModels: request.notModels,
+      providers: request.providers,
+      notProviders: request.notProviders,
       limit: request.limit,
       everyRoute: request.everyRoute,
       score: config.formulas.score!.text,

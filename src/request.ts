@@ -40,8 +40,17 @@ export interface Request {
   tags: string[];
   /** Capabilities the model must have; only "vision" for now. */
   needs: string[];
-  /** Models to avoid: data IDs, or IDs at a provider with its `provider/` prefix. */
+  /**
+   * Models to route to, any when empty: IDs in the data or at a provider, or
+   * words of them. A `provider/` prefix limits the value to that provider.
+   */
+  models: string[];
+  /** Models to avoid: IDs in the data or at a provider, or words of them, with or without a `provider/` prefix. */
   notModels: string[];
+  /** Providers to route to, any when empty: IDs or words of them. */
+  providers: string[];
+  /** Providers to leave out: IDs or words of them. */
+  notProviders: string[];
   /** How many routes to return, 0 for all. */
   limit: number;
   /** Keep every route of a provider even when `limit` is above 1, instead of only its best. */
@@ -61,7 +70,10 @@ export interface RequestInput {
   /** Given, even empty, it replaces the job's tags. */
   tags?: string[];
   needs?: string[];
+  models?: string[];
   notModels?: string[];
+  providers?: string[];
+  notProviders?: string[];
   limit?: number;
   /** Don't keep only each provider's best route when `limit` is above 1. */
   everyRoute?: boolean;
@@ -127,7 +139,10 @@ export function buildRequest(input: RequestInput, config: Config, defaultLimit: 
     ...range,
     tags: [...new Set(tags)],
     needs: [...new Set(needs)],
+    models: input.models ?? [],
     notModels: input.notModels ?? [],
+    providers: input.providers ?? [],
+    notProviders: input.notProviders ?? [],
     limit,
     everyRoute: input.everyRoute ?? false,
     value,

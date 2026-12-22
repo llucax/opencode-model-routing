@@ -34,8 +34,13 @@ Options:
   -t, --tags a,b          prefer models with these tags (soft: others rank
                           lower); replaces the job's, even when empty
   -N, --need CAPABILITY   require a capability: ${NEEDS.join(", ")}; repeat or use commas
-  -X, --not-model X       avoid a model, by its data ID or provider/ID, and
-                          prefer other vendors; repeat or use commas
+  -m, --model a,-b        only these models, by ID, provider/ID or words of the
+                          ID, as in "opus 5.6"; with a dash, as in -opus, all
+                          but them; only with dashes, other vendors rank first;
+                          repeat or use commas
+  -p, --provider a,-b     only these providers, by ID or words of it; with a
+                          dash, as in -github, all but them; repeat or use
+                          commas
   -n, --limit N           how many routes to print, 0 for all (default: 1 with
                           --job or --score, else all); above 1, only each
                           provider's best route, unless --every-route
@@ -64,7 +69,8 @@ Options:
                           skills
   -h, --help              show this help
 
-A value starting with a dash must be attached: -V-cost or --value=-cost.
+A value starting with a dash must be attached, as in -V-cost or --value=-cost,
+except for --model and --provider: -m -opus works too.
 
 The configuration is the first found of --config, $MODEL_ROUTING_CONFIG and
 \${XDG_CONFIG_HOME:-$HOME/.config}/opencode/model-routing/config.toml, with no
@@ -90,7 +96,8 @@ export interface Options {
   score?: string;
   tags?: string[];
   need?: string[];
-  "not-model"?: string[];
+  model?: string[];
+  provider?: string[];
   limit?: string;
   "every-route"?: boolean;
   value?: string;
@@ -119,8 +126,37 @@ function parseLimit(text: string | undefined): number | undefined {
   return Number(text);
 }
 
+/** Options whose values start with a dash to exclude what they match. */
+const EXCLUDING = ["-m", "--model", "-p", "--provider"];
+
+/**
+ * Attaches values such as `-opus` to the option before them, since parseArgs
+ * rejects a separate value that starts with a dash. One with two dashes stays
+ * apart: it's another option, so the value is missing.
+ */
+function attachExclusions(argv: string[]): string[] {
+  const result: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const [name, next] = [argv[i]!, argv[i + 1]];
+    if (EXCLUDING.includes(name) && next !== undefined && /^-[^-]/.test(next)) {
+      result.push(`${name}${name.startsWith("--") ? "=" : ""}${next}`);
+      i++;
+    } else result.push(name);
+  }
+  return result;
+}
+
+/** Splits a list into what it includes and, without their dash, what it excludes. */
+function splitExclusions(values: string[] | undefined): { included: string[]; excluded: string[] } {
+  const all = splitList(values);
+  return {
+    included: all.filter((value) => !value.startsWith("-")),
+    excluded: all.filter((value) => value.startsWith("-")).map((value) => value.slice(1).trim()),
+  };
+}
+
 /** Options that only make sense when routing. */
-const ROUTING_ONLY = ["job", "score", "tags", "need", "not-model", "limit", "every-route", "value", "where", "order-by", "json", "quota-json", "now"] as const;
+const ROUTING_ONLY = ["job", "score", "tags", "need", "model", "provider", "limit", "every-route", "value", "where", "order-by", "json", "quota-json", "now"] as const;
 
 /** `--value` or `--where`, compiled; a problem is a usage error naming the option and the column. */
 function option(name: "value" | "where", text: string | undefined, type: ExprType): Located | undefined {
@@ -220,13 +256,18 @@ async function runRoute(options: Options): Promise<number> {
   const ordered = orderBy.flatMap(({ name, expr }): Located[] => (expr ? [{ key: `--order-by ${name}`, expr }] : []));
   const extra = [value, where, ...ordered].filter((entry) => entry !== undefined);
   const routing = loadRouting(locateConfig(options.config), options.data, extra);
+  const models = splitExclusions(options.model);
+  const providers = splitExclusions(options.provider);
   const request = buildRequest(
     {
       ...(options.job !== undefined ? { job: options.job } : {}),
       ...(options.score !== undefined ? { score: options.score } : {}),
       ...(options.tags !== undefined ? { tags: splitList(options.tags) } : {}),
       needs: splitList(options.need),
-      notModels: splitList(options["not-model"]),
+      models: models.included,
+      notModels: models.excluded,
+      providers: providers.included,
+      notProviders: providers.excluded,
       ...(options.limit !== undefined ? { limit: parseLimit(options.limit)! } : {}),
       ...(options["every-route"] ? { everyRoute: true } : {}),
       ...(value ? { value: value.expr } : {}),
@@ -256,14 +297,15 @@ async function runRoute(options: Options): Promise<number> {
 export async function main(argv: string[]): Promise<number> {
   try {
     const { values, positionals } = parseArgs({
-      args: argv,
+      args: attachExclusions(argv),
       allowPositionals: true,
       options: {
         job: { type: "string", short: "j" },
         score: { type: "string", short: "s" },
         tags: { type: "string", short: "t", multiple: true },
         need: { type: "string", short: "N", multiple: true },
-        "not-model": { type: "string", short: "X", multiple: true },
+        model: { type: "string", short: "m", multiple: true },
+        provider: { type: "string", short: "p", multiple: true },
         limit: { type: "string", short: "n" },
         "every-route": { type: "boolean", short: "a" },
         value: { type: "string", short: "V" },

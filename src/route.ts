@@ -2,13 +2,14 @@
 // provider catalog, the quota and optionally the running heavy sessions, the
 // ranked routes. Pure and deterministic: everything comes in as an argument.
 
-import { CatalogError, matchModels, offersEffort, type Catalog, type Match } from "./catalog.ts";
+import { CatalogError, matchModels, offersEffort, type Catalog, type Matches } from "./catalog.ts";
 import { heavyOf, type Exclusion, type Routing } from "./config.ts";
 import { dataModels, normalizeId, type Effort } from "./data.ts";
 import { numberAt, truthAt } from "./formulas.ts";
+import { findModels, findProviders, splitProvider } from "./match.ts";
 import { compareOrder, orderKey, type OrderKey } from "./order.ts";
 import { spareFor, type Quota } from "./quota.ts";
-import type { Request } from "./request.ts";
+import { UsageError, type Request } from "./request.ts";
 
 export interface Route {
   provider: string;
@@ -65,6 +66,10 @@ interface Candidate extends Route {
 export interface Removed {
   /** Data rows whose model none of the configured providers has. */
   noProvider: number;
+  /** Routes at a provider the request doesn't want. */
+  provider: number;
+  /** Routes of a model that isn't among those the request wants. */
+  model: number;
   excluded: number;
   /** Routes whose effort the provider doesn't offer for the model. */
   notOffered: number;
@@ -115,27 +120,23 @@ function distance(score: number, request: Request): number {
   return 0;
 }
 
-/**
- * The data models a `not_model` value refers to, by normalized ID: a data ID,
- * or an ID at a provider with or without its `provider/` prefix. A data ID
- * after any prefix counts too, even a provider that isn't configured: the
- * author of the work under review may have run anywhere, and avoiding its
- * model is the point.
- */
-export function resolveNotModel(value: string, models: Iterable<string>, matches: Map<string, Record<string, Match>>): string[] {
-  const slash = value.indexOf("/");
-  const prefix = slash === -1 ? undefined : value.slice(0, slash);
-  const rest = normalizeId(value.slice(slash + 1));
-  const whole = normalizeId(value);
-  const found: string[] = [];
-  for (const model of models) {
-    const key = normalizeId(model);
-    const atProviders = Object.entries(matches.get(key) ?? {}).some(
-      ([provider, match]) => (prefix === undefined || provider === prefix) && normalizeId(match.id) === rest,
-    );
-    if (key === whole || key === rest || atProviders) found.push(key);
-  }
+/** The providers that match one of the values of `Request.providers`. No match is an error, since it leaves nothing to route to. */
+function wantedProviders(value: string, providers: string[]): string[] {
+  const found = findProviders(value, providers);
+  if (found.length === 0) throw new UsageError([`no configured provider matches "${value}"; the providers are:`, ...providers.map((id) => `  ${id}`)].join("\n"));
   return found;
+}
+
+/** Whether a route is of a model the request wants, at the provider its value says, if any. */
+type Wanted = (route: { provider: string; key: string }) => boolean;
+
+/** The check for one of the values of `Request.models`. No matching model is an error too. */
+function wantedModel(value: string, models: string[], matches: Matches, providers: string[]): Wanted {
+  const keys = findModels(value, models, matches.byModel);
+  if (keys.length === 0) throw new UsageError([`no model in the data matches "${value}"; the models are:`, ...models.map((id) => `  ${id}`)].join("\n"));
+  const { provider } = splitProvider(value);
+  const at = provider === undefined ? providers : wantedProviders(provider, providers);
+  return (route) => keys.includes(route.key) && at.includes(route.provider);
 }
 
 function routeName(route: Route): string {
@@ -223,6 +224,8 @@ export function route(request: Request, inputs: RouteInputs): RouteResult {
   const warnings: string[] = [];
   const removed: Removed = {
     noProvider: 0,
+    provider: 0,
+    model: 0,
     excluded: 0,
     notOffered: 0,
     needs: 0,
@@ -235,22 +238,30 @@ export function route(request: Request, inputs: RouteInputs): RouteResult {
   };
 
   const models = dataModels(data);
-  const matches = matchModels(
-    [...models.values()].map((entry) => entry.model),
-    config,
-    catalog,
-  );
+  const modelIds = [...models.values()].map((entry) => entry.model);
+  const matches = matchModels(modelIds, config, catalog);
   if (matches.ambiguous.length > 0) throw new CatalogError(matches.ambiguous.join("\n"));
   warnings.push(...matches.missingAliases);
 
   const avoided = new Set<string>();
   for (const value of request.notModels) {
-    const found = resolveNotModel(value, [...models.values()].map((entry) => entry.model), matches.byModel);
-    if (found.length === 0) warnings.push(`not_model "${value}" matches no model in the data`);
+    const found = findModels(value, modelIds, matches.byModel);
+    if (found.length === 0) warnings.push(`no model in the data matches "${value}", so it isn't avoided`);
     for (const key of found) avoided.add(key);
   }
+  // With models to choose from, avoiding one only narrows the choice: its
+  // vendor was asked for too.
   const avoidedVendors =
-    request.notModels.length > 0 ? new Set([...avoided].map((key) => models.get(key)!.vendor)) : undefined;
+    request.notModels.length > 0 && request.models.length === 0 ? new Set([...avoided].map((key) => models.get(key)!.vendor)) : undefined;
+
+  const providers = Object.keys(config.providers);
+  const wantedModels = request.models.map((value) => wantedModel(value, modelIds, matches, providers));
+  const included = request.providers.length > 0 ? request.providers.flatMap((value) => wantedProviders(value, providers)) : providers;
+  const leftOut = request.notProviders.flatMap((value) => {
+    const found = findProviders(value, providers);
+    if (found.length === 0) warnings.push(`no configured provider matches "${value}", so it isn't left out`);
+    return found;
+  });
 
   // Candidates: every row at every configured provider that has its model.
   const all: Candidate[] = [];
@@ -309,6 +320,8 @@ export function route(request: Request, inputs: RouteInputs): RouteResult {
     removed[counter] += remaining.length - kept.length;
     remaining = kept;
   };
+  drop((c) => included.includes(c.provider) && !leftOut.includes(c.provider), "provider");
+  if (wantedModels.length > 0) drop((c) => wantedModels.some((wanted) => wanted(c)), "model");
   const isExcluded = (entry: Exclusion, candidate: Candidate): boolean =>
     normalizeId(entry.model) === candidate.key && (entry.effort === undefined || entry.effort === candidate.effort);
   const hit = config.exclude.filter((entry) => remaining.some((candidate) => isExcluded(entry, candidate)));

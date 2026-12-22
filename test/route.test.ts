@@ -3,8 +3,7 @@ import { CatalogError } from "../src/catalog.ts";
 import { computeQuota, unknownQuota, type WindowState } from "../src/quota.ts";
 import { buildRequest, describeJobs, parseRange, splitList, UsageError } from "../src/request.ts";
 import { parseOrder } from "../src/order.ts";
-import { resolveNotModel, route, type Route, type RouteInputs } from "../src/route.ts";
-import { matchModels } from "../src/catalog.ts";
+import { route, type Route, type RouteInputs } from "../src/route.ts";
 import { compile } from "../src/expr.ts";
 import { configOnly, editedConfig, fixtureCatalog, fixtureConfigText, fixtureData, fixtureText, routeFixture, routing, staleConfigText } from "./helpers.ts";
 
@@ -180,10 +179,42 @@ describe("filters and fallback", () => {
     expect(result.removed.sameModel).toBe(4);
     expect(result.routes.every((r) => r.model !== "Acme Big")).toBe(true);
     expect(result.routes.slice(0, 3).every((r) => r.vendor !== "acme")).toBe(true);
-    expect(routeFixture({ notModels: ["ghost"] }).warnings).toEqual(['not_model "ghost" matches no model in the data']);
-    const models = ["Acme Big"];
-    const matches = matchModels(models, fixtureData().config, fixtureCatalog);
-    expect(resolveNotModel("acme-big.1", models, matches.byModel)).toEqual(["acme big"]);
+    expect(routeFixture({ notModels: ["ghost"] }).warnings).toEqual(['no model in the data matches "ghost", so it isn\'t avoided']);
+    expect(routeFixture({ notModels: ["zed"] }).removed.sameModel).toBe(6);
+  });
+  test("models keeps the routes of any model given, at the provider given with it, if any", () => {
+    const result = routeFixture({ models: ["big", "Vista"] });
+    expect(new Set(result.routes.map((r) => r.model))).toEqual(new Set(["Acme Big", "Vista"]));
+    expect(result.removed.model).toBe(8);
+    expect(names(routeFixture({ models: ["github/zed lite", "small"] }).routes)).toEqual([
+      "github-copilot/zed-lite medium", "anthropic/acme-small low", "anthropic/acme-small high",
+    ]);
+    const both = routeFixture({ models: ["acme"], notModels: ["big"] });
+    expect(names(both.routes)).toEqual(["anthropic/acme-small low", "anthropic/acme-small high"]);
+    expect(both.removed).toMatchObject({ model: 7, sameModel: 4 });
+    // Avoiding a model among chosen ones doesn't put its vendor last.
+    const chosen = names(routeFixture({ models: ["zed", "acme"] }).routes).filter((name) => !name.includes("acme-big"));
+    expect(names(routeFixture({ models: ["zed", "acme"], notModels: ["big"] }).routes)).toEqual(chosen);
+    expect(names(routeFixture({ notModels: ["big", "vista"] }).routes)).not.toEqual(chosen);
+    expect(() => routeFixture({ models: ["big", "ghost"] })).toThrow('no model in the data matches "ghost"; the models are:\n  Acme Big\n  Acme Small\n');
+    expect(() => routeFixture({ models: ["ghost/big"] })).toThrow('no configured provider matches "ghost"');
+  });
+  test("providers and notProviders keep and leave out providers", () => {
+    const providers = (input: Parameters<typeof routeFixture>[0]) => [...new Set(routeFixture(input).routes.map((r) => r.provider))].sort();
+    expect(providers({ providers: ["github"] })).toEqual(["github-copilot"]);
+    expect(providers({ providers: ["openai", "anthropic"] })).toEqual(["anthropic", "openai"]);
+    expect(providers({ notProviders: ["copilot"] })).toEqual(["anthropic", "openai"]);
+    expect(providers({ providers: ["open", "github"], notProviders: ["copilot"] })).toEqual(["openai"]);
+    expect(routeFixture({ notProviders: ["github"] }).removed.provider).toBe(6);
+    expect(() => routeFixture({ providers: ["ghost"] })).toThrow('no configured provider matches "ghost"; the providers are:\n  anthropic\n');
+    const unknown = routeFixture({ notProviders: ["ghost"] });
+    expect(unknown.routes).toHaveLength(13);
+    expect(unknown.warnings).toEqual(['no configured provider matches "ghost", so it isn\'t left out']);
+  });
+  test("the model and provider filters apply to the above-range fallback and the nearest routes", () => {
+    const above = routeFixture({ score: "33-33", models: ["zed"], providers: ["openai"] });
+    expect(names(above.aboveRange).sort()).toEqual(["openai/zed-lite medium", "openai/zed-pro high", "openai/zed-pro xhigh"]);
+    expect(names(routeFixture({ score: "100+", models: ["vista"] }).nearest)).toEqual(["github-copilot/vista-1 medium"]);
   });
   test("all-model and effort exclusions apply before effort availability", () => {
     const selected = routing(fixtureText, `${editedConfig('bounded_only = ["Acme Big"]', 'bounded_only = ["Acme Big"]')}\n[[exclude]]\nmodel = "Acme Small"\nreason = "old"\n[[exclude]]\nmodel = "Zed Pro"\neffort = "high"\nreason = "slow"\n`);
@@ -400,7 +431,7 @@ describe("cheap ranking", () => {
 });
 
 describe("routing detail", () => {
-  test("one vendor is preferred over cost and score after not-model", () => {
+  test("one vendor is preferred over cost and score after avoiding a model", () => {
     const models = routeFixture({ notModels: ["acme-big"] }).routes.map((r) => r.model);
     expect(models.lastIndexOf("Zed Pro")).toBeLessThan(models.indexOf("Acme Small"));
     expect(models.lastIndexOf("Vista")).toBeLessThan(models.indexOf("Acme Small"));
@@ -410,14 +441,14 @@ describe("routing detail", () => {
     expect(result.routes[0]!.model).toBe("Vista");
     expect(result.removed.sameModel).toBe(6);
   });
-  test("not-model accepts case, aliases and any prefix for a data ID", () => {
+  test("a model to avoid accepts case, aliases and any prefix for a data ID", () => {
     for (const id of ["Acme Big", "acme big", "anthropic/acme-big", "github-copilot/acme-big.1", "ACME-BIG.1", "ghost/Acme Big"]) {
       const result = routeFixture({ notModels: [id] });
       expect(result.removed.sameModel).toBe(4);
       expect(result.warnings).toEqual([]);
     }
   });
-  test("a nonmatching not-model leaves the same rankings", () => {
+  test("a nonmatching model to avoid leaves the same rankings", () => {
     const result = routeFixture({ notModels: ["mystery-9"] });
     expect(names(result.routes)).toEqual(names(routeFixture().routes));
     expect(result.warnings).toHaveLength(1);
