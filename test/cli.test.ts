@@ -131,15 +131,35 @@ describe("route CLI", () => {
     expect(unavailable.status).toBe(1);
     expect(unavailable.stderr).toContain("without the provider catalog no model can be matched");
   });
-  test("need, not-model, unknown not-model warning and above-range fallback", () => {
+  test("need, excluded models, unknown excluded model warning and above-range fallback", () => {
     const vision = run([...fixed, "--need", "vision"]);
     expect(vision.stdout).toContain("need vision: 1 route; removed 12 needs");
-    const avoided = run([...fixed, "--not-model", "github-copilot/acme-big.1"]);
+    const avoided = run([...fixed, "--model", "-github-copilot/acme-big.1"]);
     expect(avoided.stdout).toContain("removed 4 same model");
-    const warning = run([...fixed, "--not-model", "ghost"]);
+    const warning = run([...fixed, "--model", "-ghost"]);
     expect(warning.stderr).toContain('no model in the data matches "ghost"');
     const above = run([...fixed, "--score", "33-33"]);
     expect(above.stdout).toContain("none in range, 12 routes, showing 1 above range");
+  });
+  test("--model and --provider choose by words, a dash excludes, and both take it as a separate argument", () => {
+    const chosen = run([...fixed, "-m", "zed lite", "-m", "small", "-p", "openai,anthropic"]);
+    expect(chosen.status).toBe(0);
+    expect(chosen.stdout).toContain("model zed lite,small, provider openai,anthropic: 3 routes; removed 6 provider filter, 4 model filter");
+    const excluded = run([...fixed, "-m", "-acme", "--model", "-lite", "-p", "-github"]);
+    expect(excluded.stdout).toContain("not model acme,lite, not provider github: 2 routes; removed 6 provider filter, 5 same model");
+    for (const args of [["-m-acme,-lite", "-p-github"], ["--model=-acme,-lite", "--provider=-github"], ["--model", "- acme,- lite", "--provider", "-github"]]) {
+      expect(run([...fixed, ...args])).toEqual(excluded);
+    }
+    const json = JSON.parse(run([...fixed, "-J", "-m", "acme,-big", "-p", "anthropic,-github"]).stdout);
+    expect(json.request).toMatchObject({ models: ["acme"], notModels: ["big"], providers: ["anthropic"], notProviders: ["github"] });
+  });
+  test("an unknown --model or --provider lists the known ones, and a missing value is an error", () => {
+    expect(run([...fixed, "-m", "ghost"])).toEqual({ status: 1, stdout: "",
+      stderr: 'model-route: no model in the data matches "ghost"; the models are:\n  Acme Big\n  Acme Small\n  Zed Pro\n  Zed Lite\n  Vista\n' });
+    expect(run([...fixed, "-p", "ghost"]).stderr).toBe('model-route: no configured provider matches "ghost"; the providers are:\n  anthropic\n  openai\n  github-copilot\n');
+    expect(run([...fixed, "-p", "-ghost"])).toMatchObject({ status: 0, stderr: "warning: no configured provider matches \"ghost\", so it isn't left out\n" });
+    expect(run([...fixed, "-m", "--json"])).toMatchObject({ status: 1, stdout: "" });
+    expect(run([...fixed, "-m"])).toMatchObject({ status: 1, stdout: "" });
   });
   test("config command reports paths, effective values and versioned JSON", () => {
     const text = run(["config", "--config", fixtureConfig]);
@@ -170,9 +190,9 @@ describe("route CLI details", () => {
     expect(lines).toHaveLength(6);
     expect(lines[0]).toStartWith("anthropic/");
   });
-  test("repeated --need and --not-model values match comma-separated values", () => {
-    const repeat = run([...fixed, "--not-model", "acme-big", "--not-model", "zed-pro"]);
-    expect(repeat.stdout).toBe(run([...fixed, "--not-model", "acme-big,zed-pro"]).stdout);
+  test("repeated --need and --model values match comma-separated values", () => {
+    const repeat = run([...fixed, "--model", "-acme-big", "--model", "-zed-pro"]);
+    expect(repeat.stdout).toBe(run([...fixed, "--model", "-acme-big,-zed-pro"]).stdout);
     expect(repeat.stdout).toContain("removed 8 same model");
     expect(run([...fixed, "--need", "vision,vision"]).stdout).toContain("need vision: 1 route");
   });
@@ -200,14 +220,14 @@ describe("route CLI details", () => {
     expect(result.stdout).not.toMatch(/^anthropic\s+spare/m);
     expect(JSON.parse(run([...withConfig(privateConfig(configOnly("github-copilot"))), "--json"]).stdout).removed.noProvider).toBe(2);
   });
-  test("provider-prefixed data IDs remain valid --not-model values even if provider is unconfigured", () => {
-    const result = run([...withConfig(privateConfig(configOnly("github-copilot"))), "--not-model", "anthropic/Acme Big"]);
+  test("provider-prefixed data IDs remain valid excluded --model values even if provider is unconfigured", () => {
+    const result = run([...withConfig(privateConfig(configOnly("github-copilot"))), "--model", "-anthropic/Acme Big"]);
     expect(result.status).toBe(0);
     expect(result.stderr).toBe("");
     expect(result.stdout).toContain("not model anthropic/Acme Big: 4 routes; removed 2 no provider, 2 same model");
   });
   test("avoiding all candidates with one configured provider exits 2", () => {
-    const result = run([...withConfig(privateConfig(configOnly("anthropic"))), "--not-model", "acme-big,acme-small"]);
+    const result = run([...withConfig(privateConfig(configOnly("anthropic"))), "--model", "-acme-big,-acme-small"]);
     expect(result.status).toBe(2);
     expect(result.stdout).toContain("No route matches not model acme-big,acme-small");
     expect(result.stdout).toContain("removed 4 no provider, 4 same model");
@@ -242,7 +262,7 @@ describe("route CLI details", () => {
     expect(above.aboveRange).toHaveLength(12);
   });
   test("warnings appear both on stderr and in JSON", () => {
-    const result = run([...fixed, "--not-model", "mystery-9", "--json"]);
+    const result = run([...fixed, "--model", "-mystery-9", "--json"]);
     const warning = 'no model in the data matches "mystery-9", so it isn\'t avoided';
     expect(result.stderr).toBe(`warning: ${warning}\n`);
     expect(JSON.parse(result.stdout).warnings).toEqual([warning]);
@@ -351,7 +371,7 @@ describe("check CLI", () => {
   });
   test("check rejects every routing-only option and stray positionals", () => {
     for (const option of [["--score", "40+"], ["--json"], ["--tags", "code"], ["--now", "2000-01-01"],
-      ["--job", "implement"], ["--limit", "2"], ["--every-route"], ["--order-by", "value"], ["--need", "vision"], ["--not-model", "ghost"],
+      ["--job", "implement"], ["--limit", "2"], ["--every-route"], ["--order-by", "value"], ["--need", "vision"], ["--model", "ghost"], ["--provider", "ghost"],
       ["--quota-json", quota]]) {
       const result = run(["check", "--config", fixtureConfig, ...option]);
       expect(result.status).toBe(1);
@@ -490,7 +510,7 @@ describe("CLI errors and wrapper", () => {
       [["-j", "implement", "-n", "0"], ["--job", "implement", "--limit", "0"]],
       [["-s", "40-47", "-t", "code", "-n3", "-a"], ["--score", "40-47", "--tags", "code", "--limit", "3", "--every-route"]],
       [["-N", "vision"], ["--need", "vision"]],
-      [["-X", "acme-big", "-X", "zed-pro"], ["--not-model", "acme-big,zed-pro"]],
+      [["-m", "acme", "-m", "-big", "-p-github"], ["--model", "acme,-big", "--provider=-github"]],
       [["-V", "quality", "-w", "price < 2"], ["--value", "quality", "--where", "price < 2"]],
       [["-V-quality"], ["--value=-quality"]],
       [["-Jn0"], ["--json", "--limit", "0"]],
